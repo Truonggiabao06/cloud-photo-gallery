@@ -106,7 +106,7 @@ router.post("/upload", requireAuth, upload.single("image"), async (req, res, nex
         if (!err.commitUnknown) {
           await deleteObject(uploadedObject);
         }
-      } catch (_) {}
+      } catch (_) { }
     }
     next(err);
   }
@@ -141,6 +141,13 @@ router.get("/", requireAuth, async (req, res, next) => {
 
     res.json({ success: true, count: results.length, photos: results });
   } catch (err) {
+    console.error("========== DELETE PHOTO FAILED ==========");
+    console.error("Photo ID:", req.params.id);
+    console.error("Error name:", err.name);
+    console.error("Error message:", err.message);
+    console.error("Error code:", err.code);
+    console.error("Error stack:", err.stack);
+    console.error("==========================================");
     next(err);
   }
 });
@@ -163,21 +170,81 @@ router.get("/", requireAuth, async (req, res, next) => {
  *       404:
  *         description: Photo not found
  */
-router.get("/:id/status", requireAuth, async (req, res, next) => {
-  try {
-    const photo = await gallery.findPhoto(req.user.id, req.params.id);
-    if (!photo) return res.status(404).json({ success: false, message: "Photo not found" });
 
-    req.photoId = photo._id;
-    req.jobId = photo.jobId;
+router.get("/", requireAuth, async (req, res, next) => {
+  try {
+    const photos = await gallery.listPhotos(
+      req.user.id,
+      req.query.albumId
+    );
+
+    const results = await Promise.all(
+      photos.map(async photo => {
+        const [originalUrl, small, large] = await Promise.all([
+          createSignedReadUrl(photo.originalObject),
+          createSignedReadUrl(photo.thumbnailSmallObject),
+          createSignedReadUrl(
+            photo.thumbnailLargeObject || photo.thumbnailObject
+          )
+        ]);
+
+        return {
+          ...photo,
+          originalUrl,
+          thumbnailUrl: large,
+          thumbnailUrls: { small, large }
+        };
+      })
+    );
+
     res.json({
       success: true,
-      jobId: photo.jobId,
-      photoId: photo._id,
-      status: photo.status,
-      progress: photo.progress,
-      errorMessage: photo.errorMessage,
-      updatedAt: photo.updatedAt
+      count: results.length,
+      photos: results
+    });
+  } catch (err) {
+    console.error("PHOTO LIST ERROR:", {
+      requestId: req.requestId,
+      errorName: err.name,
+      errorMessage: err.message,
+      errorCode: err.code
+    });
+
+    next(err);
+  }
+});
+
+
+/**
+ * DELETE /api/photos/:id
+ * Delete an owned photo.
+ */
+router.delete("/:id", requireAuth, async (req, res, next) => {
+  try {
+    const photo = await gallery.deletePhoto(
+      req.user.id,
+      req.params.id
+    );
+
+    if (!photo) {
+      return res.status(404).json({
+        success: false,
+        message: "Photo not found or access denied"
+      });
+    }
+
+    if (photo.busy) {
+      return res.status(409).json({
+        success: false,
+        message: "Photo is still processing. Please try again later."
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: "Photo deleted",
+      photoId: photo.photoId,
+      storageCleanup: true
     });
   } catch (err) {
     next(err);
@@ -247,7 +314,7 @@ router.patch("/:id/worker-status", requireWorker, async (req, res, next) => {
       const expectedSmall = `thumbnails/${id}/small.webp`;
       const expectedLarge = `thumbnails/${id}/large.webp`;
       if (process.env.STORAGE_BACKEND === "s3" &&
-          (!Number.isSafeInteger(thumbnailBytes) || thumbnailBytes < 1 || thumbnailBytes > 10485760)) {
+        (!Number.isSafeInteger(thumbnailBytes) || thumbnailBytes < 1 || thumbnailBytes > 10485760)) {
         return res.status(400).json({ success: false, message: "Valid thumbnailBytes is required" });
       }
       if (Number.isSafeInteger(thumbnailBytes) && thumbnailBytes > 0 && thumbnailBytes <= 10485760) {
