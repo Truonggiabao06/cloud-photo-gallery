@@ -101,6 +101,12 @@ connect()
     app.listen(port, () => console.log(`Cloud Photo Gallery API: http://localhost:${port}`));
   })
   .catch(err => {
-    console.error(JSON.stringify({ event: "startup_failed", errorType: err.constructor.name }));
+    console.error(JSON.stringify({
+      event: "startup_failed",
+      errorType: err.constructor.name
+    }));
+
+    console.error("ERROR DETAILS:", err.message);
+
     process.exit(1);
   });

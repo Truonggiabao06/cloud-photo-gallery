@@ -24,15 +24,21 @@ export const remoteApi = {
         method: 'POST', body: JSON.stringify({ memberId })
     }),
     imageStatus: id => request(`/photos/${encodeURIComponent(id)}/status`),
-    upload(file, albumId, onProgress = () => {}) {
+    deletePhoto: id => request(
+        `/photos/${encodeURIComponent(id)}`,
+        { method: 'DELETE' }
+    ),
+    upload(file, albumId, onProgress = () => { }) {
         return new Promise((resolve, reject) => {
             const form = new FormData(); form.append('albumId', albumId); form.append('image', file);
             const xhr = new XMLHttpRequest(); xhr.open('POST', endpoint('/photos/upload'));
             if (runtime.accessToken) xhr.setRequestHeader('Authorization', `Bearer ${runtime.accessToken}`);
             xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(Math.min(99, Math.round(e.loaded / e.total * 100))); };
-            xhr.onload = () => { let body; try { body = JSON.parse(xhr.responseText); } catch { body = {}; }
+            xhr.onload = () => {
+                let body; try { body = JSON.parse(xhr.responseText); } catch { body = {}; }
                 if (xhr.status >= 200 && xhr.status < 300) { onProgress(100); resolve(body); }
-                else reject(new Error(body.message || `Upload lỗi HTTP ${xhr.status}`)); };
+                else reject(new Error(body.message || `Upload lỗi HTTP ${xhr.status}`));
+            };
             xhr.onerror = () => reject(new Error('Không kết nối được Backend. Kiểm tra URL, CORS và mạng.'));
             xhr.ontimeout = () => reject(new Error('Hết thời gian chờ; kiểm tra danh sách ảnh trước khi tải lại.'));
             xhr.timeout = 120000; xhr.send(form);

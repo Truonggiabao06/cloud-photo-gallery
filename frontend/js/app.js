@@ -5,14 +5,16 @@ const $ = (s) => document.querySelector(s);
 const state = { images: [], albums: [], view: 'photos', albumId: null, search: '', filter: 'all', busy: false, polling: false };
 const labels = { completed: 'Hoàn thành', processing: 'Đang xử lý', pending: 'Đang chờ', failed: 'Thất bại' };
 const escapeHTML = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const safeImageUrl = (url) => { try {
-    if (!url) return '';
-    const u = new URL(url, location.href);
-    return ['https:', 'http:', 'blob:', 'data:'].includes(u.protocol) ? u.href : '';
-}
-catch {
-    return '';
-} };
+const safeImageUrl = (url) => {
+    try {
+        if (!url) return '';
+        const u = new URL(url, location.href);
+        return ['https:', 'http:', 'blob:', 'data:'].includes(u.protocol) ? u.href : '';
+    }
+    catch {
+        return '';
+    }
+};
 const date = (s) => s ? new Date(s).toLocaleDateString('vi-VN') : '—';
 const errorHTML = im => im.status === 'failed' && im.errorMessage ? `<p>${escapeHTML(im.errorMessage)}</p>` : '';
 const statusHTML = (s) => `<span class="status ${escapeHTML(s)}">${labels[s] || escapeHTML(s || 'Không rõ')}</span>`;
@@ -73,15 +75,71 @@ function detail(id) {
     $('#detailTitle').textContent = im.name || 'Chi tiết ảnh';
     $('#detailPreview').innerHTML = image ? `<img src="${escapeHTML(image)}" alt="${escapeHTML(im.name)}">` : '<span style="font-size:50px;color:#90a0b5">▧</span>';
     $('#detailInfo').innerHTML = `<p><strong>Tên file</strong>${escapeHTML(im.name)}</p><p><strong>Trạng thái</strong>${statusHTML(im.status)}</p>${errorHTML(im)}<p><strong>Album</strong>${escapeHTML(state.albums.find(a => a.id === im.albumId)?.name || 'Chưa phân loại')}</p><p><strong>Ngày tạo</strong>${date(im.createdAt)}</p><p><strong>ID</strong><span class="mono">${escapeHTML(im.id)}</span></p>`;
+
+    const oldDeleteBtn = document.getElementById('deletePhotoBtn');
+    if (oldDeleteBtn) oldDeleteBtn.remove();
+
+    if (
+        !isDemo() &&
+        im.ownerId === state.userId
+    ) {
+        const deleteBtn = document.createElement('button');
+
+        deleteBtn.id = 'deletePhotoBtn';
+        deleteBtn.type = 'button';
+        deleteBtn.textContent = 'Xóa ảnh';
+
+        Object.assign(deleteBtn.style, {
+            background: '#dc2626',
+            color: '#ffffff',
+            border: 'none',
+            padding: '10px 20px',
+            borderRadius: '8px',
+            cursor: 'pointer',
+            marginTop: '15px',
+            fontWeight: '600'
+        });
+
+        deleteBtn.onclick = async () => {
+            if (!confirm('Bạn có chắc chắn muốn xóa ảnh này không?')) {
+                return;
+            }
+
+            deleteBtn.disabled = true;
+            deleteBtn.textContent = 'Đang xóa...';
+
+            try {
+                const result = await remoteApi.deletePhoto(im.id);
+                alert(result.storageCleanup === false
+                    ? 'Đã xóa dữ liệu ảnh, nhưng Storage chưa được dọn hết.'
+                    : 'Xóa ảnh thành công!');
+                state.images = state.images.filter(
+                    x => String(x.id) !== String(im.id)
+                );
+
+                hide('detailDialog');
+                render();
+            } catch (error) {
+                alert('Không thể xóa ảnh: ' + error.message);
+                deleteBtn.disabled = false;
+                deleteBtn.textContent = 'Xóa ảnh';
+            }
+        };
+
+        document.getElementById('detailDialog').appendChild(deleteBtn);
+    }
+
     show('detailDialog');
 }
 function prepareUpload() { const select = $('#uploadAlbum'); select.replaceChildren(new Option(isDemo() ? 'Không chọn album' : 'Chọn album (bắt buộc)', '')); state.albums.forEach(a => select.add(new Option(a.name, a.id))); $('#fileInput').value = ''; $('#fileList').replaceChildren(); $('#uploadProgressArea').hidden = true; $('#startUploadBtn').disabled = false; show('uploadDialog'); }
-function validFiles(files) { for (const f of files) {
-    if (!CONFIG.allowedTypes.includes(f.type))
-        throw new Error(`Định dạng không hỗ trợ: ${f.name}`);
-    if (f.size > CONFIG.maxFileBytes)
-        throw new Error(`Ảnh vượt quá 10 MB: ${f.name}`);
-} return files; }
+function validFiles(files) {
+    for (const f of files) {
+        if (!CONFIG.allowedTypes.includes(f.type))
+            throw new Error(`Định dạng không hỗ trợ: ${f.name}`);
+        if (f.size > CONFIG.maxFileBytes)
+            throw new Error(`Ảnh vượt quá 10 MB: ${f.name}`);
+    } return files;
+}
 async function uploadFiles(e) {
     e.preventDefault();
     if (state.busy)
@@ -127,26 +185,34 @@ async function uploadFiles(e) {
         $('#startUploadBtn').disabled = false;
     }
 }
-async function createAlbum(e) { e.preventDefault(); const name = $('#albumName').value.trim(), description = $('#albumDesc').value.trim(); if (!name)
-    return; try {
-    await api().createAlbum({ name, description });
-    close('albumDialog');
-    $('#albumForm').reset();
-    toast('Đã tạo album', 'success');
-    await refresh();
-    navigate('albums');
+async function createAlbum(e) {
+    e.preventDefault(); const name = $('#albumName').value.trim(), description = $('#albumDesc').value.trim(); if (!name)
+        return; try {
+            await api().createAlbum({ name, description });
+            close('albumDialog');
+            $('#albumForm').reset();
+            toast('Đã tạo album', 'success');
+            await refresh();
+            navigate('albums');
+        }
+    catch (err) {
+        toast(`Tạo album lỗi: ${err.message}`, 'error');
+    }
 }
-catch (err) {
-    toast(`Tạo album lỗi: ${err.message}`, 'error');
-} }
 function settings() { const r = getRuntime(); $('#settingMode').value = r.mode; $('#settingApiUrl').value = r.baseUrl; $('#settingToken').value = ''; show('settingsDialog'); }
-async function saveSettings(e) { e.preventDefault(); const mode = $('#settingMode').value, baseUrl = $('#settingApiUrl').value.trim(); if (mode === 'api' && !/^https?:\/\//i.test(baseUrl))
-    return toast('API URL phải bắt đầu bằng http:// hoặc https://', 'error'); updateRuntime({ mode, baseUrl, accessToken: $('#settingToken').value.trim().replace(/^Bearer\s+/i, '') }); state.images = []; state.albums = []; close('settingsDialog'); toast(mode === 'api' ? 'Đã chuyển sang API mode' : 'Đã chuyển sang Demo mode'); navigate('photos'); await refresh(); }
+async function saveSettings(e) {
+    e.preventDefault(); const mode = $('#settingMode').value, baseUrl = $('#settingApiUrl').value.trim(); if (mode === 'api' && !/^https?:\/\//i.test(baseUrl))
+        return toast('API URL phải bắt đầu bằng http:// hoặc https://', 'error'); updateRuntime({ mode, baseUrl, accessToken: $('#settingToken').value.trim().replace(/^Bearer\s+/i, '') }); state.images = []; state.albums = []; close('settingsDialog'); toast(mode === 'api' ? 'Đã chuyển sang API mode' : 'Đã chuyển sang Demo mode'); navigate('photos'); await refresh();
+}
 function init() {
-    document.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', () => { if (state.busy && el.dataset.close === 'uploadDialog')
-        return; close(el.dataset.close); }));
-    document.querySelectorAll('dialog').forEach(d => d.addEventListener('cancel', e => { if (state.busy && d.id === 'uploadDialog')
-        e.preventDefault(); }));
+    document.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', () => {
+        if (state.busy && el.dataset.close === 'uploadDialog')
+            return; close(el.dataset.close);
+    }));
+    document.querySelectorAll('dialog').forEach(d => d.addEventListener('cancel', e => {
+        if (state.busy && d.id === 'uploadDialog')
+            e.preventDefault();
+    }));
     document.querySelectorAll('.nav-item').forEach(b => b.addEventListener('click', () => navigate(b.dataset.view)));
     $('#menuBtn').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
     $('#newAlbumBtn').addEventListener('click', () => show('albumDialog'));
@@ -176,23 +242,31 @@ function init() {
     $('#fileInput').addEventListener('change', () => { const items = Array.from($('#fileInput').files); $('#fileList').replaceChildren(...items.map(f => { const d = document.createElement('div'); d.textContent = `▧ ${f.name} (${(f.size / 1024 / 1024).toFixed(2)} MB)`; return d; })); });
     $('#searchInput').addEventListener('input', e => { state.search = e.target.value; render(); });
     $('#statusFilter').addEventListener('change', e => { state.filter = e.target.value; render(); });
-    $('#content').addEventListener('click', e => { const a = e.target.closest('[data-album-id]'), i = e.target.closest('[data-image-id]'); if (a)
-        navigate('photos', a.dataset.albumId); if (i)
-        detail(i.dataset.imageId); if (e.target.closest('#backAlbums'))
-        navigate('albums'); });
-    $('#content').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-album-id]'))
-        navigate('photos', e.target.dataset.albumId); });
-    demo.onChange(() => { if (isDemo())
-        refresh(true); });
-    setInterval(async () => { if (!isDemo() && !state.polling && !state.busy) {
-        state.polling = true;
-        try {
-            await refresh(true);
+    $('#content').addEventListener('click', e => {
+        const a = e.target.closest('[data-album-id]'), i = e.target.closest('[data-image-id]'); if (a)
+            navigate('photos', a.dataset.albumId); if (i)
+            detail(i.dataset.imageId); if (e.target.closest('#backAlbums'))
+            navigate('albums');
+    });
+    $('#content').addEventListener('keydown', e => {
+        if (e.key === 'Enter' && e.target.matches('[data-album-id]'))
+            navigate('photos', e.target.dataset.albumId);
+    });
+    demo.onChange(() => {
+        if (isDemo())
+            refresh(true);
+    });
+    setInterval(async () => {
+        if (!isDemo() && !state.polling && !state.busy) {
+            state.polling = true;
+            try {
+                await refresh(true);
+            }
+            finally {
+                state.polling = false;
+            }
         }
-        finally {
-            state.polling = false;
-        }
-    } }, CONFIG.pollIntervalMs);
+    }, CONFIG.pollIntervalMs);
     refresh();
 }
 init();
